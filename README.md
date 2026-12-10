@@ -1,86 +1,33 @@
-# FindComplain - Reddit Complaint Analyzer
+# FindComplain
 
-Reddit에서 사용자들의 불평/불만을 수집하여 LLM으로 분석하고, 이를 기반으로 비즈니스 아이디어를 제안하는 시장 조사 앱
+A market-research tool that scans Reddit for people complaining about problems, runs each complaint through an LLM, and surfaces viable app ideas worth building.
 
-## 프로젝트 구조
+## Why this idea
 
-```
-find_complain/
-├── backend/          # Spring Boot 백엔드
-├── frontend/         # React + TypeScript 프론트엔드
-├── docker-compose.yml
-└── init.sql
-```
+As a solo developer looking for my next project, the hardest part isn't building — it's finding a problem worth building for. Reddit already has entire communities built around this exact need ("SomebodyMakeThis", "AppIdeas", "Lightbulb", "mildlyinfuriating"), full of people describing gaps and frustrations in public, for free. Rather than browsing those manually, I built a pipeline that does it automatically: crawl target subreddits, ask an LLM to judge whether each complaint describes a real, buildable app idea, score its viability, and keep a running dashboard of the best candidates. It's a deliberately self-referential project — an app-idea generator that was itself born from browsing app-idea subreddits.
 
-## 빠른 시작
+## How it works
 
-### 1. PostgreSQL 실행
+A Spring Boot backend with a React + TypeScript frontend, backed by PostgreSQL.
 
-```bash
-docker-compose up -d
-```
+- **Reddit crawling** — `RedditCrawlerService` fetches posts from configured subreddits via the Reddit API (`RedditApiConfig`), with a mock mode so the whole pipeline can be tested without real API credentials.
+- **LLM analysis** — `AppIdeaService` sends each post through `langchain4j`'s `OpenAiChatModel` (configurable model/API key via `LlmConfig`, also with a mock mode) and parses back a structured `AppIdeaAnalysisResult`: whether the complaint represents a viable app idea, a viability score, a proposed app name, and a problem summary. Ideas scoring below a threshold (5) are discarded; posts already analyzed are skipped by Reddit post ID to avoid duplicate work.
+- **Scheduled discovery** — `IdeaDiscoveryScheduler` runs automatically once a day (`@Scheduled(cron = "0 0 9 * * *")`) across a fixed list of default subreddits plus any custom subreddits a user adds through the API, with a short sleep between subreddits to stay under Reddit's rate limits. It can also be triggered manually.
+- **Persistence** — results are stored as `AppIdea` entities in PostgreSQL (via `AppIdeaRepository`), including the original Reddit post, the LLM's structured output, and a bookmark flag so promising ideas can be starred for later.
+- **API** — a Spring REST controller (`AppIdeaController`) exposes endpoints to list/bookmark ideas, trigger discovery for a specific subreddit or on demand, and manage the custom subreddit list, documented via Swagger UI.
+- **Frontend** — a Vite + React + TypeScript app (Tailwind for styling) that lists discovered app ideas with pagination, pulling from the backend API (`services/api.ts`).
 
-### 2. 백엔드 실행
+## Setup
 
 ```bash
+docker-compose up -d        # PostgreSQL
+
 cd backend
-./gradlew bootRun
-```
+./gradlew bootRun           # http://localhost:8080, Swagger UI at /swagger-ui.html
 
-백엔드는 http://localhost:8080 에서 실행됩니다.
-Swagger UI: http://localhost:8080/swagger-ui.html
-
-### 3. 프론트엔드 실행
-
-```bash
 cd frontend
 npm install
-npm run dev
+npm run dev                 # http://localhost:5173
 ```
 
-프론트엔드는 http://localhost:5173 에서 실행됩니다.
-
-## 환경 설정
-
-### Reddit API (선택사항)
-
-실제 Reddit 데이터를 사용하려면:
-1. https://www.reddit.com/prefs/apps 에서 앱 생성 ("script" 타입)
-2. 환경 변수 설정:
-
-```bash
-export REDDIT_CLIENT_ID=your_client_id
-export REDDIT_CLIENT_SECRET=your_client_secret
-export REDDIT_MOCK_MODE=false
-```
-
-### LLM API (선택사항)
-
-실제 LLM 분석을 사용하려면:
-
-```bash
-export LLM_API_KEY=your_openai_api_key
-export LLM_MODEL=gpt-4o-mini
-export LLM_MOCK_MODE=false
-```
-
-## 주요 기능
-
-1. **서브레딧 분석**: r/programming, r/webdev 등 원하는 서브레딧 분석
-2. **불평 추출**: LLM을 사용하여 게시글에서 불평/불만 자동 추출
-3. **카테고리 분류**: 가격, UX, 기능부족, 버그, 서비스 등으로 분류
-4. **아이디어 생성**: 불평 패턴을 분석하여 비즈니스 아이디어 자동 생성
-5. **대시보드**: 분석 결과 시각화
-
-## API 엔드포인트
-
-- `POST /api/analyze` - 분석 시작
-- `GET /api/analyze/{sessionId}/status` - 분석 상태 조회
-- `GET /api/complaints` - 불평 목록 조회
-- `GET /api/ideas` - 아이디어 목록 조회
-- `GET /api/dashboard/stats` - 대시보드 통계
-
-## Mock 모드
-
-API 키 없이도 테스트할 수 있도록 Mock 모드가 기본으로 활성화되어 있습니다.
-Mock 데이터로 전체 워크플로우를 테스트해볼 수 있습니다.
+Mock mode is on by default so the full workflow runs without any external credentials. For real data, set Reddit API credentials (`REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `REDDIT_MOCK_MODE=false`) and an LLM key (`LLM_API_KEY`, `LLM_MODEL`, `LLM_MOCK_MODE=false`) — see `.env.example`.
